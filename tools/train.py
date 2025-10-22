@@ -42,6 +42,38 @@ import tools.naive_sync_bn as naive_sync_bn
 
 dist.get_world_size()
 
+def freeze_backbone(model, config, logger):
+    """更精细的backbone冻结策略"""
+    freeze_config = config["Global"].get("freeze_backbone", False)
+    
+    if isinstance(freeze_config, bool):
+        if not freeze_config:
+            return
+        # 冻结所有backbone
+        freeze_pattern = ['backbone']
+    elif isinstance(freeze_config, dict):
+        # 支持更精细的配置
+        freeze_pattern = freeze_config.get("layers", ['backbone'])
+        freeze_ratio = freeze_config.get("ratio", 1.0)  # 冻结比例
+    else:
+        return
+    
+    frozen_count = 0
+    backbone_params = []
+    
+    # 收集backbone参数
+    for name, param in model.named_parameters():
+        if any(pattern in name for pattern in freeze_pattern):
+            backbone_params.append((name, param))
+    
+    # 根据比例冻结
+    freeze_count = int(len(backbone_params) * freeze_ratio)
+    for i, (name, param) in enumerate(backbone_params[:freeze_count]):
+        param.trainable = False
+        frozen_count += 1
+        logger.info(f"Frozen parameter: {name}")
+    
+    logger.info(f"Frozen {frozen_count}/{len(backbone_params)} backbone parameters")
 
 def main(config, device, logger, vdl_writer, seed):
     # init dist environment
@@ -215,6 +247,9 @@ def main(config, device, logger, vdl_writer, seed):
     pre_best_model_dict = load_model(
         config, model, optimizer, config["Architecture"]["model_type"]
     )
+
+    # TODO: freeze_backbone
+    freeze_backbone(model, config, logger)
 
     if config["Global"]["distributed"]:
         find_unused_parameters = config["Global"].get("find_unused_parameters", False)
